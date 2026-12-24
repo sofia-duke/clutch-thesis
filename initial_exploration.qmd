@@ -141,955 +141,1900 @@ We reject the null hypothesis, since the p-value is less than 0.05. The negative
 
 
 
-Look up when each player entered the NBA so I can explore whether experience is related to clutch shooting.
 ```{python}
-from nba_api.stats.endpoints import commonplayerinfo
+from nba_api.stats.endpoints import (
+    leaguedashteamclutch,
+    leaguedashteamstats
+)
 import pandas as pd
-import time
-
-experience = []
-
-for player_id in df_test["PLAYER_ID"]:
-    info = commonplayerinfo.CommonPlayerInfo(
-        player_id=player_id
-    ).get_data_frames()[0]
-
-    experience.append({
-        "PLAYER_ID": player_id,
-        "FROM_YEAR": int(info["FROM_YEAR"].iloc[0])
-    })
-
-    time.sleep(0.6)
-
-experience_df = pd.DataFrame(experience)
-```
-
-Add experience information to the player data and calculate years since each player entered the league.
-```{python}
-df_test = df_test.merge(
-    experience_df,
-    on="PLAYER_ID",
-    how="left"
-)
-
-df_test["YEARS_EXPERIENCE"] = (
-    2025 - df_test["FROM_YEAR"]
-)
-```
-
-
-Split players into two groups based on whether they have fewer than five years of experience.
-```{python}
-young = df_test[
-    df_test["YEARS_EXPERIENCE"] < 5
-]["FG_PCT_difference"]
-
-experienced = df_test[
-    df_test["YEARS_EXPERIENCE"] >= 5
-]["FG_PCT_difference"]
-
-print("Young players:", len(young))
-print("Experienced players:", len(experienced))
-```
-
-
-Use a Welch two-sample t-test to compare the average clutch FG% difference between the two experience groups.
-```{python}
 from scipy import stats
 
-t_stat, p_value = stats.ttest_ind(
-    young,
-    experienced,
-    equal_var=False
+season = "2024-25"
+
+team_clutch = leaguedashteamclutch.LeagueDashTeamClutch(
+    season=season,
+    season_type_all_star="Regular Season",
+    clutch_time="Last 5 Minutes",
+    point_diff=5,
+    ahead_behind="Ahead or Behind",
+    measure_type_detailed_defense="Base",
+    per_mode_detailed="Totals",
+    timeout=60
+).get_data_frames()[0]
+
+team_overall = leaguedashteamstats.LeagueDashTeamStats(
+    season=season,
+    season_type_all_star="Regular Season",
+    measure_type_detailed_defense="Base",
+    per_mode_detailed="Totals",
+    timeout=60
+).get_data_frames()[0]
+
+print(team_clutch.shape)
+print(team_overall.shape)
+```
+
+
+```{python}
+team_df = team_overall[
+    ["TEAM_ID", "TEAM_NAME", "FGM", "FGA"]
+].merge(
+    team_clutch[["TEAM_ID", "FGM", "FGA"]],
+    on="TEAM_ID",
+    suffixes=("_overall", "_clutch")
 )
 
-print("Young mean:", young.mean())
-print("Experienced mean:", experienced.mean())
+# Calculate non-clutch makes and attempts
+team_df["FGM_nonclutch"] = (
+    team_df["FGM_overall"] - team_df["FGM_clutch"]
+)
+
+team_df["FGA_nonclutch"] = (
+    team_df["FGA_overall"] - team_df["FGA_clutch"]
+)
+
+# Calculate shooting percentages
+team_df["FG_PCT_clutch"] = (
+    team_df["FGM_clutch"] / team_df["FGA_clutch"]
+)
+
+team_df["FG_PCT_nonclutch"] = (
+    team_df["FGM_nonclutch"] / team_df["FGA_nonclutch"]
+)
+
+team_df["FG_PCT_difference"] = (
+    team_df["FG_PCT_clutch"] -
+    team_df["FG_PCT_nonclutch"]
+)
+
+print(team_df[[
+    "TEAM_NAME",
+    "FGA_clutch",
+    "FG_PCT_clutch",
+    "FG_PCT_nonclutch",
+    "FG_PCT_difference"
+]].head())
+```
+
+
+```{python}
+# Keep teams with valid shooting attempts
+team_test = team_df[
+    (team_df["FGA_clutch"] > 0) &
+    (team_df["FGA_nonclutch"] > 0)
+].copy()
+
+t_stat, p_value = stats.ttest_rel(
+    team_test["FG_PCT_clutch"],
+    team_test["FG_PCT_nonclutch"]
+)
+
+print("Number of teams:", len(team_test))
+print("Mean clutch FG%:", team_test["FG_PCT_clutch"].mean())
+print("Mean non-clutch FG%:", team_test["FG_PCT_nonclutch"].mean())
+print("Mean difference:", team_test["FG_PCT_difference"].mean())
+print("t-statistic:", t_stat)
+print("p-value:", p_value)
+```
+
+To investigate clutch shooting at the team-season level, I compared clutch and non-clutch FG% for all 30 NBA teams during the 2024–25 season. A paired t-test found that teams shot approximately 3.06 percentage points worse in clutch situations on average, with a statistically significant difference (p < 0.001).
+
+
+```{python}
+from nba_api.stats.endpoints import (
+    leaguedashplayerclutch,
+    leaguedashplayerstats
+)
+
+season = "2024-25"
+
+player_clutch = leaguedashplayerclutch.LeagueDashPlayerClutch(
+    season=season,
+    season_type_all_star="Regular Season",
+    clutch_time="Last 5 Minutes",
+    point_diff=5,
+    ahead_behind="Ahead or Behind",
+    measure_type_detailed_defense="Base",
+    per_mode_detailed="Totals",
+    timeout=60
+).get_data_frames()[0]
+
+player_overall = leaguedashplayerstats.LeagueDashPlayerStats(
+    season=season,
+    season_type_all_star="Regular Season",
+    measure_type_detailed_defense="Base",
+    per_mode_detailed="Totals",
+    timeout=60
+).get_data_frames()[0]
+```
+```{python}
+player_df_2024 = player_overall[
+    ["PLAYER_ID", "PLAYER_NAME", "FGM", "FGA"]
+].merge(
+    player_clutch[["PLAYER_ID", "FGM", "FGA"]],
+    on="PLAYER_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+player_df_2024["FGM_nonclutch"] = (
+    player_df_2024["FGM_overall"] - player_df_2024["FGM_clutch"]
+)
+
+player_df_2024["FGA_nonclutch"] = (
+    player_df_2024["FGA_overall"] - player_df_2024["FGA_clutch"]
+)
+
+player_df_2024 = player_df_2024[
+    (player_df_2024["FGA_clutch"] >= 10) &
+    (player_df_2024["FGA_nonclutch"] > 0)
+].copy()
+
+player_df_2024["FG_PCT_clutch"] = (
+    player_df_2024["FGM_clutch"] / player_df_2024["FGA_clutch"]
+)
+
+player_df_2024["FG_PCT_nonclutch"] = (
+    player_df_2024["FGM_nonclutch"] / player_df_2024["FGA_nonclutch"]
+)
+
+player_df_2024["FG_PCT_difference"] = (
+    player_df_2024["FG_PCT_clutch"] -
+    player_df_2024["FG_PCT_nonclutch"]
+)
+```
+
+
+```{python}
+t_stat, p_value = stats.ttest_rel(
+    player_df_2024["FG_PCT_clutch"],
+    player_df_2024["FG_PCT_nonclutch"]
+)
+
+print("Number of players:", len(player_df_2024))
+print("Mean clutch FG%:", player_df_2024["FG_PCT_clutch"].mean())
+print("Mean non-clutch FG%:", player_df_2024["FG_PCT_nonclutch"].mean())
+print("Mean difference:", player_df_2024["FG_PCT_difference"].mean())
 print("t-statistic:", t_stat)
 print("p-value:", p_value)
 ```
 
 
-Repeat the experience-group comparison with different minimum clutch attempt requirements to see whether the results change.
 ```{python}
-for cutoff in [5, 10, 15, 20, 25]:
-    subset = df_test[df_test["FGA_clutch"] >= cutoff].copy()
+print("PLAYER-SEASON")
+print("Better in clutch:",
+      (player_df_2024["FG_PCT_difference"] > 0).sum())
+print("Worse in clutch:",
+      (player_df_2024["FG_PCT_difference"] < 0).sum())
+print("No difference:",
+      (player_df_2024["FG_PCT_difference"] == 0).sum())
 
-    young = subset[
-        subset["YEARS_EXPERIENCE"] < 5
-    ]["FG_PCT_difference"]
-
-    experienced = subset[
-        subset["YEARS_EXPERIENCE"] >= 5
-    ]["FG_PCT_difference"]
-
-    t_stat, p_value = stats.ttest_ind(
-        young, experienced, equal_var=False
-    )
-
-    print(f"Cutoff: {cutoff}")
-    print(f"Players: {len(subset)}")
-    print(f"Mean difference: {young.mean() - experienced.mean():.4f}")
-    print(f"p-value: {p_value:.4f}\n")
+print("\nTEAM-SEASON")
+print("Better in clutch:",
+      (team_test["FG_PCT_difference"] > 0).sum())
+print("Worse in clutch:",
+      (team_test["FG_PCT_difference"] < 0).sum())
+print("No difference:",
+      (team_test["FG_PCT_difference"] == 0).sum())
 ```
 
-Fit a linear regression to see whether years of NBA experience predict the difference between clutch and non-clutch FG%.
+
+
+```{python}
+player_ft = player_overall[
+    ["PLAYER_ID", "PLAYER_NAME", "FTM", "FTA"]
+].merge(
+    player_clutch[["PLAYER_ID", "FTM", "FTA"]],
+    on="PLAYER_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+
+player_ft["FTM_nonclutch"] = (
+    player_ft["FTM_overall"] - player_ft["FTM_clutch"]
+)
+
+player_ft["FTA_nonclutch"] = (
+    player_ft["FTA_overall"] - player_ft["FTA_clutch"]
+)
+
+
+player_ft = player_ft[
+    (player_ft["FTA_clutch"] >= 5) &
+    (player_ft["FTA_nonclutch"] > 0)
+].copy()
+
+player_ft["FT_PCT_clutch"] = (
+    player_ft["FTM_clutch"] / player_ft["FTA_clutch"]
+)
+
+player_ft["FT_PCT_nonclutch"] = (
+    player_ft["FTM_nonclutch"] / player_ft["FTA_nonclutch"]
+)
+
+player_ft["FT_PCT_difference"] = (
+    player_ft["FT_PCT_clutch"] -
+    player_ft["FT_PCT_nonclutch"]
+)
+```
+
+
+```{python}
+t_stat, p_value = stats.ttest_rel(
+    player_ft["FT_PCT_clutch"],
+    player_ft["FT_PCT_nonclutch"]
+)
+
+print("PLAYER-SEASON FT%")
+print("Number of players:", len(player_ft))
+print("Mean clutch FT%:", player_ft["FT_PCT_clutch"].mean())
+print("Mean non-clutch FT%:", player_ft["FT_PCT_nonclutch"].mean())
+print("Mean difference:", player_ft["FT_PCT_difference"].mean())
+print("t-statistic:", t_stat)
+print("p-value:", p_value)
+```
+
+A paired t-test comparing clutch and non-clutch FT% for 185 qualifying players during the 2024–25 NBA season found that players shot approximately 2.89 percentage points worse in clutch situations. This difference was statistically significant (t = -2.881, p = 0.0044).
+
+
+
+```{python}
+team_ft = team_overall[
+    ["TEAM_ID", "TEAM_NAME", "FTM", "FTA"]
+].merge(
+    team_clutch[["TEAM_ID", "FTM", "FTA"]],
+    on="TEAM_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+# Calculate non-clutch free throws
+team_ft["FTM_nonclutch"] = team_ft["FTM_overall"] - team_ft["FTM_clutch"]
+team_ft["FTA_nonclutch"] = team_ft["FTA_overall"] - team_ft["FTA_clutch"]
+
+# Keep teams with valid attempts
+team_ft = team_ft[
+    (team_ft["FTA_clutch"] > 0) &
+    (team_ft["FTA_nonclutch"] > 0)
+].copy()
+
+# Calculate percentages
+team_ft["FT_PCT_clutch"] = team_ft["FTM_clutch"] / team_ft["FTA_clutch"]
+team_ft["FT_PCT_nonclutch"] = team_ft["FTM_nonclutch"] / team_ft["FTA_nonclutch"]
+
+team_ft["FT_PCT_difference"] = (
+    team_ft["FT_PCT_clutch"] - team_ft["FT_PCT_nonclutch"]
+)
+
+# Paired t-test
+t_stat, p_value = stats.ttest_rel(
+    team_ft["FT_PCT_clutch"],
+    team_ft["FT_PCT_nonclutch"]
+)
+
+print("TEAM-SEASON FT%")
+print("Number of teams:", len(team_ft))
+print("Mean clutch FT%:", team_ft["FT_PCT_clutch"].mean())
+print("Mean non-clutch FT%:", team_ft["FT_PCT_nonclutch"].mean())
+print("Mean difference:", team_ft["FT_PCT_difference"].mean())
+print("t-statistic:", t_stat)
+print("p-value:", p_value)
+
+print("\nBetter in clutch:", (team_ft["FT_PCT_difference"] > 0).sum())
+print("Worse in clutch:", (team_ft["FT_PCT_difference"] < 0).sum())
+print("No difference:", (team_ft["FT_PCT_difference"] == 0).sum())
+```
+
+
+```{python}
+player_3pt = player_overall[
+    ["PLAYER_ID", "PLAYER_NAME", "FG3M", "FG3A"]
+].merge(
+    player_clutch[["PLAYER_ID", "FG3M", "FG3A"]],
+    on="PLAYER_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+# Calculate non-clutch makes and attempts
+player_3pt["FG3M_nonclutch"] = (
+    player_3pt["FG3M_overall"] - player_3pt["FG3M_clutch"]
+)
+
+player_3pt["FG3A_nonclutch"] = (
+    player_3pt["FG3A_overall"] - player_3pt["FG3A_clutch"]
+)
+
+# Filter players
+player_3pt = player_3pt[
+    (player_3pt["FG3A_clutch"] >= 5) &
+    (player_3pt["FG3A_nonclutch"] > 0)
+].copy()
+
+# Calculate percentages
+player_3pt["FG3_PCT_clutch"] = (
+    player_3pt["FG3M_clutch"] / player_3pt["FG3A_clutch"]
+)
+
+player_3pt["FG3_PCT_nonclutch"] = (
+    player_3pt["FG3M_nonclutch"] / player_3pt["FG3A_nonclutch"]
+)
+
+player_3pt["FG3_PCT_difference"] = (
+    player_3pt["FG3_PCT_clutch"] -
+    player_3pt["FG3_PCT_nonclutch"]
+)
+```
+
+
+```{python}
+t_stat, p_value = stats.ttest_rel(
+    player_3pt["FG3_PCT_clutch"],
+    player_3pt["FG3_PCT_nonclutch"]
+)
+
+print("PLAYER-SEASON 3P%")
+print("Number of players:", len(player_3pt))
+print("Mean clutch 3P%:", player_3pt["FG3_PCT_clutch"].mean())
+print("Mean non-clutch 3P%:", player_3pt["FG3_PCT_nonclutch"].mean())
+print("Mean difference:", player_3pt["FG3_PCT_difference"].mean())
+print("t-statistic:", t_stat)
+print("p-value:", p_value)
+
+print("\nBetter in clutch:",
+      (player_3pt["FG3_PCT_difference"] > 0).sum())
+print("Worse in clutch:",
+      (player_3pt["FG3_PCT_difference"] < 0).sum())
+print("No difference:",
+      (player_3pt["FG3_PCT_difference"] == 0).sum())
+```
+
+
+
+```{python}
+team_3pt = team_overall[
+    ["TEAM_ID", "TEAM_NAME", "FG3M", "FG3A"]
+].merge(
+    team_clutch[["TEAM_ID", "FG3M", "FG3A"]],
+    on="TEAM_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+# Calculate non-clutch makes and attempts
+team_3pt["FG3M_nonclutch"] = (
+    team_3pt["FG3M_overall"] - team_3pt["FG3M_clutch"]
+)
+
+team_3pt["FG3A_nonclutch"] = (
+    team_3pt["FG3A_overall"] - team_3pt["FG3A_clutch"]
+)
+
+# Filter teams
+team_3pt = team_3pt[
+    (team_3pt["FG3A_clutch"] > 0) &
+    (team_3pt["FG3A_nonclutch"] > 0)
+].copy()
+
+# Calculate percentages
+team_3pt["FG3_PCT_clutch"] = (
+    team_3pt["FG3M_clutch"] / team_3pt["FG3A_clutch"]
+)
+
+team_3pt["FG3_PCT_nonclutch"] = (
+    team_3pt["FG3M_nonclutch"] / team_3pt["FG3A_nonclutch"]
+)
+
+team_3pt["FG3_PCT_difference"] = (
+    team_3pt["FG3_PCT_clutch"] -
+    team_3pt["FG3_PCT_nonclutch"]
+)
+```
+
+
+```{python}
+t_stat, p_value = stats.ttest_rel(
+    team_3pt["FG3_PCT_clutch"],
+    team_3pt["FG3_PCT_nonclutch"]
+)
+
+print("TEAM-SEASON 3P%")
+print("Number of teams:", len(team_3pt))
+print("Mean clutch 3P%:", team_3pt["FG3_PCT_clutch"].mean())
+print("Mean non-clutch 3P%:", team_3pt["FG3_PCT_nonclutch"].mean())
+print("Mean difference:", team_3pt["FG3_PCT_difference"].mean())
+print("t-statistic:", t_stat)
+print("p-value:", p_value)
+
+print("\nBetter in clutch:",
+      (team_3pt["FG3_PCT_difference"] > 0).sum())
+print("Worse in clutch:",
+      (team_3pt["FG3_PCT_difference"] < 0).sum())
+print("No difference:",
+      (team_3pt["FG3_PCT_difference"] == 0).sum())
+```
+
+
+```{python}
+# League-wide FT% based on team totals
+clutch_ft_pct = (
+    team_ft["FTM_clutch"].sum() /
+    team_ft["FTA_clutch"].sum()
+)
+
+nonclutch_ft_pct = (
+    team_ft["FTM_nonclutch"].sum() /
+    team_ft["FTA_nonclutch"].sum()
+)
+
+print("League clutch FT%:", clutch_ft_pct)
+print("League non-clutch FT%:", nonclutch_ft_pct)
+print("Difference:", clutch_ft_pct - nonclutch_ft_pct)
+```
+
+
+```{python}
+for cutoff in [5, 10, 15, 20, 25]:
+    subset = player_ft[player_ft["FTA_clutch"] >= cutoff]
+
+    if len(subset) < 2:
+        continue
+
+    t_stat, p_value = stats.ttest_rel(
+        subset["FT_PCT_clutch"],
+        subset["FT_PCT_nonclutch"]
+    )
+
+    print(f"\nMinimum clutch FTA: {cutoff}")
+    print("Players:", len(subset))
+    print("Mean difference:", round(subset["FT_PCT_difference"].mean(), 4))
+    print("p-value:", round(p_value, 6))
+```
+
+
+### Game Level Data
+
+
+```{python}
+from nba_api.stats.endpoints import leaguegamelog
+
+season = "2024-25"
+
+games = leaguegamelog.LeagueGameLog(
+    season=season,
+    season_type_all_star="Regular Season",
+    player_or_team_abbreviation="T"
+).get_data_frames()[0]
+
+print("Number of team-game observations:", len(games))
+print("Number of unique games:", games["GAME_ID"].nunique())
+
+games[["TEAM_ID", "TEAM_NAME", "GAME_ID", "MATCHUP", "FGA"]].head()
+```
+
+
+```{python}
+print(games.columns.tolist())
+print(games[["GAME_ID", "TEAM_NAME", "FGA", "FGM"]].head())
+```
+
+
+```{python}
+from nba_api.stats.endpoints import playbyplayv3
+
+game_id = games["GAME_ID"].iloc[0]
+
+pbp = playbyplayv3.PlayByPlayV3(
+    game_id=game_id,
+    timeout=60
+).get_data_frames()[0]
+
+print(pbp.columns.tolist())
+```
+
+
+```{python}
+# Find games decided by 5 points or fewer
+close_games = games[
+    games["PLUS_MINUS"].abs() <= 5
+].copy()
+
+# Show one row per game
+close_games = close_games.drop_duplicates(subset="GAME_ID")
+
+print("Number of close games:", len(close_games))
+
+close_games[
+    ["GAME_ID", "GAME_DATE", "MATCHUP", "PLUS_MINUS"]
+].head(10)
+```
+
+
+```{python}
+game_id = close_games["GAME_ID"].iloc[0]
+
+pbp = playbyplayv3.PlayByPlayV3(
+    game_id=str(game_id),
+    timeout=60
+).get_data_frames()[0]
+
+print("Selected game:", game_id)
+print("Number of play-by-play events:", len(pbp))
+```
+```{python}
+import pandas as pd
+
+# Convert game clock to seconds remaining
+clock_parts = pbp["clock"].str.extract(r"PT(\d+)M([\d.]+)S")
+
+pbp["seconds_remaining"] = (
+    pd.to_numeric(clock_parts[0]) * 60 +
+    pd.to_numeric(clock_parts[1])
+)
+
+# Convert scores to numeric
+pbp["scoreHome"] = pd.to_numeric(pbp["scoreHome"], errors="coerce")
+pbp["scoreAway"] = pd.to_numeric(pbp["scoreAway"], errors="coerce")
+
+# Sort events chronologically
+pbp = pbp.sort_values("actionNumber").copy()
+
+# Calculate score before each event
+pbp[["scoreHome_before", "scoreAway_before"]] = (
+    pbp[["scoreHome", "scoreAway"]]
+    .ffill()
+    .shift(1)
+    .fillna(0)
+)
+
+# Calculate score differential before each event
+pbp["point_diff_before"] = abs(
+    pbp["scoreHome_before"] - pbp["scoreAway_before"]
+)
+
+# Identify clutch field goal attempts
+clutch_shots = pbp[
+    (pbp["isFieldGoal"] == 1) &
+    (pbp["period"] >= 4) &
+    (
+        (pbp["period"] > 4) |
+        (pbp["seconds_remaining"] <= 300)
+    ) &
+    (pbp["point_diff_before"] <= 5)
+].copy()
+
+print("Number of clutch FGA:", len(clutch_shots))
+```
+
+
+```{python}
+# Identify made shots
+clutch_shots["made"] = (
+    clutch_shots["shotResult"].str.lower() == "made"
+).astype(int)
+
+# Calculate team-game clutch statistics
+team_game_clutch = clutch_shots.groupby(
+    ["gameId", "teamId"]
+).agg(
+    FGA_clutch=("made", "size"),
+    FGM_clutch=("made", "sum")
+).reset_index()
+
+team_game_clutch["FG_PCT_clutch"] = (
+    team_game_clutch["FGM_clutch"] /
+    team_game_clutch["FGA_clutch"]
+)
+
+print(team_game_clutch)
+```
+
+
+```{python}
+# Get overall statistics for this game
+game_overall = games[
+    games["GAME_ID"] == str(game_id)
+][["TEAM_ID", "FGM", "FGA"]].copy()
+
+# Merge overall and clutch statistics
+team_game_df = team_game_clutch.merge(
+    game_overall,
+    left_on="teamId",
+    right_on="TEAM_ID"
+)
+
+# Calculate non-clutch statistics
+team_game_df["FGM_nonclutch"] = (
+    team_game_df["FGM"] - team_game_df["FGM_clutch"]
+)
+
+team_game_df["FGA_nonclutch"] = (
+    team_game_df["FGA"] - team_game_df["FGA_clutch"]
+)
+
+team_game_df["FG_PCT_nonclutch"] = (
+    team_game_df["FGM_nonclutch"] /
+    team_game_df["FGA_nonclutch"]
+)
+
+# Calculate difference
+team_game_df["FG_PCT_difference"] = (
+    team_game_df["FG_PCT_clutch"] -
+    team_game_df["FG_PCT_nonclutch"]
+)
+
+print(team_game_df[
+    ["teamId", "FGA_clutch", "FG_PCT_clutch",
+     "FG_PCT_nonclutch", "FG_PCT_difference"]
+])
+```
+
+
+```{python}
+import time
+
+all_clutch_shots = []
+
+# Start with 20 close games
+sample_games = close_games["GAME_ID"].head(20)
+
+for game_id in sample_games:
+
+    try:
+        pbp = playbyplayv3.PlayByPlayV3(
+            game_id=str(game_id),
+            timeout=60
+        ).get_data_frames()[0]
+
+        # Convert clock to seconds
+        clock_parts = pbp["clock"].str.extract(
+            r"PT(\d+)M([\d.]+)S"
+        )
+
+        pbp["seconds_remaining"] = (
+            pd.to_numeric(clock_parts[0]) * 60 +
+            pd.to_numeric(clock_parts[1])
+        )
+
+        # Convert scores
+        pbp["scoreHome"] = pd.to_numeric(
+            pbp["scoreHome"], errors="coerce"
+        )
+
+        pbp["scoreAway"] = pd.to_numeric(
+            pbp["scoreAway"], errors="coerce"
+        )
+
+        # Sort events and calculate score before each event
+        pbp = pbp.sort_values("actionNumber").copy()
+
+        pbp[["scoreHome_before", "scoreAway_before"]] = (
+            pbp[["scoreHome", "scoreAway"]]
+            .ffill()
+            .shift(1)
+            .fillna(0)
+        )
+
+        pbp["point_diff_before"] = abs(
+            pbp["scoreHome_before"] -
+            pbp["scoreAway_before"]
+        )
+
+        # Identify clutch field goal attempts
+        clutch = pbp[
+            (pbp["isFieldGoal"] == 1) &
+            (pbp["period"] >= 4) &
+            (
+                (pbp["period"] > 4) |
+                (pbp["seconds_remaining"] <= 300)
+            ) &
+            (pbp["point_diff_before"] <= 5)
+        ].copy()
+
+        clutch["made"] = (
+            clutch["shotResult"].str.lower() == "made"
+        ).astype(int)
+
+        all_clutch_shots.append(clutch)
+
+        print(f"Game {game_id}: {len(clutch)} clutch FGA")
+
+        time.sleep(1)
+
+    except Exception as e:
+        print(f"Error for game {game_id}: {e}")
+
+# Combine all clutch shots
+clutch_sample = pd.concat(
+    all_clutch_shots, ignore_index=True
+)
+```
+
+
+```{python}
+# Count clutch attempts per team-game
+team_game_attempts = (
+    clutch_sample.groupby(["gameId", "teamId"])
+    .size()
+    .reset_index(name="FGA_clutch")
+)
+
+print(team_game_attempts["FGA_clutch"].describe())
+
+print("\nNumber of team-games:", len(team_game_attempts))
+
+print("\nTeam-games with fewer than 5 clutch FGA:",
+      (team_game_attempts["FGA_clutch"] < 5).sum())
+```
+
+
+```{python}
+# Calculate clutch makes and attempts for each team-game
+team_game_stats = clutch_sample.groupby(
+    ["gameId", "teamId"]
+).agg(
+    FGA_clutch=("made", "size"),
+    FGM_clutch=("made", "sum")
+).reset_index()
+
+# Calculate clutch FG%
+team_game_stats["FG_PCT_clutch"] = (
+    team_game_stats["FGM_clutch"] /
+    team_game_stats["FGA_clutch"]
+)
+
+# Prepare overall game statistics
+overall_stats = games[
+    ["GAME_ID", "TEAM_ID", "TEAM_NAME", "FGM", "FGA"]
+].copy()
+
+overall_stats["GAME_ID"] = overall_stats["GAME_ID"].astype(str)
+
+# Merge clutch and overall statistics
+team_game_stats = team_game_stats.merge(
+    overall_stats,
+    left_on=["gameId", "teamId"],
+    right_on=["GAME_ID", "TEAM_ID"]
+)
+
+# Calculate non-clutch statistics
+team_game_stats["FGM_nonclutch"] = (
+    team_game_stats["FGM"] - team_game_stats["FGM_clutch"]
+)
+
+team_game_stats["FGA_nonclutch"] = (
+    team_game_stats["FGA"] - team_game_stats["FGA_clutch"]
+)
+
+team_game_stats["FG_PCT_nonclutch"] = (
+    team_game_stats["FGM_nonclutch"] /
+    team_game_stats["FGA_nonclutch"]
+)
+
+# Calculate clutch minus non-clutch difference
+team_game_stats["FG_PCT_difference"] = (
+    team_game_stats["FG_PCT_clutch"] -
+    team_game_stats["FG_PCT_nonclutch"]
+)
+
+# Display descriptive statistics
+print(team_game_stats[
+    ["FGA_clutch", "FG_PCT_clutch",
+     "FG_PCT_nonclutch", "FG_PCT_difference"]
+].describe())
+
+print("\nMean FG% difference:",
+      team_game_stats["FG_PCT_difference"].mean())
+
+print("\nTeam-games with better clutch FG%:",
+      (team_game_stats["FG_PCT_difference"] > 0).sum())
+
+print("Team-games with worse clutch FG%:",
+      (team_game_stats["FG_PCT_difference"] < 0).sum())
+```
+
+```{python}
+defensive_cols = [
+    "PLAYER_ID", "PLAYER_NAME", "MIN",
+    "STL", "BLK", "DREB", "TOV"
+]
+
+print(player_clutch[defensive_cols].head())
+print(player_overall[defensive_cols].head())
+```
+
+```{python}
+import pandas as pd
+from scipy import stats
+
+# Merge clutch and overall player statistics
+player_defense = player_overall[defensive_cols].merge(
+    player_clutch[defensive_cols],
+    on="PLAYER_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+# Calculate non-clutch totals
+for stat in ["MIN", "STL", "BLK", "DREB", "TOV"]:
+    player_defense[f"{stat}_nonclutch"] = (
+        player_defense[f"{stat}_overall"] -
+        player_defense[f"{stat}_clutch"]
+    )
+
+# Filter players with at least 10 clutch minutes
+player_defense = player_defense[
+    (player_defense["MIN_clutch"] >= 10) &
+    (player_defense["MIN_nonclutch"] > 0)
+].copy()
+
+# Calculate per-36-minute rates
+for stat in ["STL", "BLK", "DREB", "TOV"]:
+
+    player_defense[f"{stat}_36_clutch"] = (
+        player_defense[f"{stat}_clutch"] /
+        player_defense["MIN_clutch"] * 36
+    )
+
+    player_defense[f"{stat}_36_nonclutch"] = (
+        player_defense[f"{stat}_nonclutch"] /
+        player_defense["MIN_nonclutch"] * 36
+    )
+
+    player_defense[f"{stat}_36_difference"] = (
+        player_defense[f"{stat}_36_clutch"] -
+        player_defense[f"{stat}_36_nonclutch"]
+    )
+
+print("Number of players:", len(player_defense))
+```
+```{python}
+for stat in ["STL", "BLK", "DREB", "TOV"]:
+
+    clutch = player_defense[f"{stat}_36_clutch"]
+    nonclutch = player_defense[f"{stat}_36_nonclutch"]
+
+    t_stat, p_value = stats.ttest_rel(clutch, nonclutch)
+
+    print(f"\n{stat} per 36 minutes")
+    print("Players:", len(player_defense))
+    print("Mean clutch:", round(clutch.mean(), 3))
+    print("Mean non-clutch:", round(nonclutch.mean(), 3))
+    print("Mean difference:", round((clutch - nonclutch).mean(), 3))
+    print("t-statistic:", round(t_stat, 4))
+    print("p-value:", round(p_value, 6))
+```
+
+
+```{python}
+from nba_api.stats.endpoints import leaguedashplayerbiostats
+
+bio = leaguedashplayerbiostats.LeagueDashPlayerBioStats(
+    season="2024-25",
+    season_type_all_star="Regular Season"
+).get_data_frames()[0]
+
+print(bio.columns.tolist())
+```
+
+
+```{python}
+# Merge draft year into our shooting dataset
+regression_df = player_df_2024.merge(
+    bio[["PLAYER_ID", "DRAFT_YEAR"]],
+    on="PLAYER_ID",
+    how="inner"
+)
+
+# Convert draft year to numeric
+regression_df["DRAFT_YEAR"] = pd.to_numeric(
+    regression_df["DRAFT_YEAR"],
+    errors="coerce"
+)
+
+# Calculate years since draft
+regression_df["YEARS_SINCE_DRAFT"] = (
+    2024 - regression_df["DRAFT_YEAR"]
+)
+
+# Remove missing or invalid values
+regression_df = regression_df.dropna(
+    subset=["FG_PCT_difference", "YEARS_SINCE_DRAFT"]
+)
+
+regression_df = regression_df[
+    regression_df["YEARS_SINCE_DRAFT"] >= 0
+].copy()
+
+print("Number of players:", len(regression_df))
+
+print(regression_df[
+    ["DRAFT_YEAR", "YEARS_SINCE_DRAFT", "FG_PCT_difference"]
+].describe())
+```
+
+
 ```{python}
 import statsmodels.formula.api as smf
 
-df_reg = df_test[df_test["FGA_clutch"] >= 10].copy()
+model_draft = smf.ols(
+    "FG_PCT_difference ~ YEARS_SINCE_DRAFT",
+    data=regression_df
+).fit(cov_type="HC3")
 
-model = smf.ols(
-    "FG_PCT_difference ~ YEARS_EXPERIENCE",
-    data=df_reg
-).fit()
-
-print(model.summary())
+print(model_draft.summary())
 ```
 
 ```{python}
 import matplotlib.pyplot as plt
-import statsmodels.api as sm
+import numpy as np
+
+# Scatterplot
+plt.scatter(
+    regression_df["YEARS_SINCE_DRAFT"],
+    regression_df["FG_PCT_difference"],
+    alpha=0.5
+)
+
+# Regression line
+x = np.linspace(
+    regression_df["YEARS_SINCE_DRAFT"].min(),
+    regression_df["YEARS_SINCE_DRAFT"].max(),
+    100
+)
+
+y = model_draft.predict(
+    {"YEARS_SINCE_DRAFT": x}
+)
+
+plt.plot(x, y, color="red")
+
+# Reference line
+plt.axhline(0, color="black", linestyle="--")
+
+plt.xlabel("Years Since Draft")
+plt.ylabel("Clutch FG% - Non-clutch FG%")
+plt.title("Years Since Draft vs. Clutch Shooting (2024-25)")
+
+plt.show()
+```
+
+
+```{python}
+from nba_api.stats.endpoints import commonplayerinfo
+import pandas as pd
+import time
+
+positions = []
+
+for player_id in regression_df["PLAYER_ID"].unique():
+    try:
+        info = commonplayerinfo.CommonPlayerInfo(
+            player_id=int(player_id),
+            timeout=30
+        ).get_data_frames()[0]
+
+        positions.append({
+            "PLAYER_ID": player_id,
+            "POSITION": info["POSITION"].iloc[0]
+        })
+
+        time.sleep(0.6)
+
+    except Exception as e:
+        print(f"Error for player {player_id}: {e}")
+
+position_df = pd.DataFrame(positions)
+
+print(position_df["POSITION"].value_counts())
+```
+
+
+```{python}
+regression_df = regression_df.merge(
+    position_df,
+    on="PLAYER_ID",
+    how="left"
+)
+
+print(regression_df["POSITION"].value_counts(dropna=False))
+```
+
+
+```{python}
+import statsmodels.formula.api as smf
+
+model_position = smf.ols(
+    "FG_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION)",
+    data=regression_df
+).fit(cov_type="HC3")
+
+print(model_position.summary())
+```
+
+
+
+```{python}
+print("Experience-only R²:", model_draft.rsquared)
+print("Experience + Position R²:", model_position.rsquared)
+
+print("Experience-only adjusted R²:", model_draft.rsquared_adj)
+print("Experience + Position adjusted R²:", model_position.rsquared_adj)
+```
+
+
+```{python}
+regression_df["POSITION_GROUP"] = (
+    regression_df["POSITION"].str.split("-").str[0]
+)
+
+print(regression_df["POSITION_GROUP"].value_counts())
+```
+
+
+```{python}
+model_position_simple = smf.ols(
+    "FG_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION_GROUP)",
+    data=regression_df
+).fit(cov_type="HC3")
+
+print(model_position_simple.summary())
+```
+
+
+```{python}
+comparison = pd.DataFrame({
+    "Model": [
+        "Years Since Draft",
+        "Years Since Draft + Original Position",
+        "Years Since Draft + Grouped Position"
+    ],
+    "R_squared": [
+        model_draft.rsquared,
+        model_position.rsquared,
+        model_position_simple.rsquared
+    ],
+    "Adjusted_R_squared": [
+        model_draft.rsquared_adj,
+        model_position.rsquared_adj,
+        model_position_simple.rsquared_adj
+    ],
+    "AIC": [
+        model_draft.aic,
+        model_position.aic,
+        model_position_simple.aic
+    ]
+})
+
+print(comparison)
+```
+
+
+```{python}
+position_test = model_position_simple.f_test(
+    "C(POSITION_GROUP)[T.Forward] = 0, "
+    "C(POSITION_GROUP)[T.Guard] = 0"
+)
+
+print(position_test)
+```
+
+
+```{python}
+print(regression_df["POSITION_GROUP"].value_counts())
+
+print(
+    regression_df.groupby("POSITION_GROUP")[
+        "FG_PCT_difference"
+    ].agg(["count", "mean", "std"])
+)
+```
+
+
+```{python}
+for cutoff in [10, 20, 30, 50]:
+    subset = regression_df[
+        regression_df["FGA_clutch"] >= cutoff
+    ].copy()
+
+    if len(subset) < 10:
+        continue
+
+    model = smf.ols(
+        "FG_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION_GROUP)",
+        data=subset
+    ).fit(cov_type="HC3")
+
+    print(f"\nMinimum clutch FGA: {cutoff}")
+    print("Players:", len(subset))
+    print("R-squared:", round(model.rsquared, 4))
+    print(model.params.round(4))
+    print(model.pvalues.round(4))
+```
+
+
+```{python}
+import numpy as np
+
+wls_df = regression_df.copy()
+
+# Approximate variance of the difference in shooting percentages
+wls_df["variance"] = (
+    wls_df["FG_PCT_clutch"] *
+    (1 - wls_df["FG_PCT_clutch"]) /
+    wls_df["FGA_clutch"]
+    +
+    wls_df["FG_PCT_nonclutch"] *
+    (1 - wls_df["FG_PCT_nonclutch"]) /
+    wls_df["FGA_nonclutch"]
+)
+
+# Remove invalid variances
+wls_df = wls_df[
+    np.isfinite(wls_df["variance"]) &
+    (wls_df["variance"] > 0)
+].copy()
+
+wls_df["weight"] = 1 / wls_df["variance"]
+
+print("Players:", len(wls_df))
+```
+
+
+```{python}
+model_wls = smf.wls(
+    "FG_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION_GROUP)",
+    data=wls_df,
+    weights=wls_df["weight"]
+).fit(cov_type="HC3")
+
+print(model_wls.summary())
+```
+
+
+```{python}
+comparison = pd.DataFrame({
+    "OLS": model_position_simple.params,
+    "WLS": model_wls.params,
+    "OLS_p": model_position_simple.pvalues,
+    "WLS_p": model_wls.pvalues
+})
+
+print(comparison)
+```
+
+
+```{python}
+print(wls_df["weight"].describe())
+
+print(
+    wls_df.nlargest(10, "weight")[
+        ["PLAYER_ID", "POSITION_GROUP",
+         "FGA_clutch", "FG_PCT_difference", "weight"]
+    ]
+)
+```
+
+
+```{python}
+position_test_wls = model_wls.f_test(
+    "C(POSITION_GROUP)[T.Forward] = 0, "
+    "C(POSITION_GROUP)[T.Guard] = 0"
+)
+
+print(position_test_wls)
+```
+
+
+```{python}
+# Add usage rate
+wls_extended = wls_df.merge(
+    bio[["PLAYER_ID", "USG_PCT"]],
+    on="PLAYER_ID",
+    how="left"
+)
+
+# Remove missing values
+wls_extended = wls_extended.dropna(
+    subset=["USG_PCT"]
+)
+
+print("Number of players:", len(wls_extended))
+print(wls_extended["USG_PCT"].describe())
+```
+
+
+```{python}
+model_usage = smf.wls(
+    "FG_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION_GROUP) + USG_PCT",
+    data=wls_extended,
+    weights=wls_extended["weight"]
+).fit(cov_type="HC3")
+
+print(model_usage.summary())
+
+```
+
+
+```{python}
+wls_ts = wls_df.merge(
+    bio[["PLAYER_ID", "TS_PCT"]],
+    on="PLAYER_ID",
+    how="left"
+).dropna(subset=["TS_PCT"])
+
+print(wls_ts["TS_PCT"].describe())
+```
+
+
+```{python}
+model_ts = smf.wls(
+    "FG_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION_GROUP) + TS_PCT",
+    data=wls_ts,
+    weights=wls_ts["weight"]
+).fit(cov_type="HC3")
+
+print(model_ts.summary())
+```
+
+
+```{python}
+print("Base AIC:", model_wls.aic)
+print("TS% AIC:", model_ts.aic)
+
+print("Base adjusted R²:", model_wls.rsquared_adj)
+print("TS% adjusted R²:", model_ts.rsquared_adj)
+```
+
+
+```{python}
+wls_minutes = wls_df.merge(
+    player_overall[["PLAYER_ID", "MIN"]],
+    on="PLAYER_ID",
+    how="left"
+)
+
+wls_minutes = wls_minutes.rename(
+    columns={"MIN": "TOTAL_MIN"}
+)
+
+wls_minutes = wls_minutes.dropna(
+    subset=["TOTAL_MIN"]
+)
+
+print(wls_minutes["TOTAL_MIN"].describe())
+```
+
+
+```{python}
+wls_minutes["MIN_1000"] = wls_minutes["TOTAL_MIN"] / 1000
+
+model_minutes = smf.wls(
+    "FG_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION_GROUP) + MIN_1000",
+    data=wls_minutes,
+    weights=wls_minutes["weight"]
+).fit(cov_type="HC3")
+
+print(model_minutes.summary())
+```
+
+
+```{python}
+print("Original WLS AIC:", model_wls.aic)
+print("Minutes WLS AIC:", model_minutes.aic)
+
+print("Original adjusted R²:", model_wls.rsquared_adj)
+print("Minutes adjusted R²:", model_minutes.rsquared_adj)
+```
+
+
+```{python}
+print(player_df_2024.columns.tolist())
+```
+
+
+```{python}
+import matplotlib.pyplot as plt
+
+plt.figure(figsize=(8, 6))
+
+plt.scatter(
+    player_df_2024["FGA_nonclutch"],
+    player_df_2024["FGA_clutch"],
+    alpha=0.6
+)
+
+plt.xlabel("Non-Clutch Field Goal Attempts")
+plt.ylabel("Clutch Field Goal Attempts")
+plt.title("Clutch vs. Non-Clutch FGA (2024-25 NBA Season)")
+
+plt.grid(alpha=0.3)
+plt.show()
+```
+
+
+```{python}
+import matplotlib.pyplot as plt
 
 fig, axes = plt.subplots(1, 2, figsize=(12, 5))
 
-# Residuals vs fitted
-axes[0].scatter(
-    model.fittedvalues,
-    model.resid,
+# Clutch FG%
+axes[0].hist(player_df_2024["FG_PCT_clutch"], bins=20,
+             edgecolor="black", color="steelblue")
+axes[0].set_title("Clutch FG%")
+axes[0].set_xlabel("Field Goal Percentage")
+axes[0].set_ylabel("Number of Players")
+axes[0].set_xlim(0, 1)
+
+# Non-Clutch FG%
+axes[1].hist(player_df_2024["FG_PCT_nonclutch"], bins=20,
+             edgecolor="black", color="salmon")
+axes[1].set_title("Non-Clutch FG%")
+axes[1].set_xlabel("Field Goal Percentage")
+axes[1].set_ylabel("Number of Players")
+axes[1].set_xlim(0, 1)
+
+plt.suptitle("Clutch vs. Non-Clutch FG% (2024-25 NBA Season)")
+plt.tight_layout()
+plt.show()
+```
+
+
+```{python}
+import matplotlib.pyplot as plt
+import numpy as np
+
+plt.figure(figsize=(8, 6))
+
+plt.scatter(
+    player_df_2024["FG_PCT_nonclutch"],
+    player_df_2024["FG_PCT_clutch"],
     alpha=0.6
 )
-axes[0].axhline(0, color="red", linestyle="--")
-axes[0].set_xlabel("Fitted Values")
-axes[0].set_ylabel("Residuals")
-axes[0].set_title("Residuals vs. Fitted")
 
-# Normal Q-Q plot
-sm.qqplot(
-    model.resid,
-    line="s",
-    ax=axes[1]
+# Reference line: equal FG% in both situations
+plt.plot(
+    [0, 1], [0, 1],
+    color="red",
+    linestyle="--",
+    label="Equal FG%"
 )
-axes[1].set_title("Normal Q-Q Plot")
+
+plt.xlabel("Non-Clutch FG%")
+plt.ylabel("Clutch FG%")
+plt.title("Clutch vs. Non-Clutch FG% (2024-25 NBA Season)")
+
+plt.xlim(0, 1)
+plt.ylim(0, 1)
+plt.grid(alpha=0.3)
+plt.legend()
+
+plt.show()
+```
+
+
+```{python}
+import pandas as pd
+import numpy as np
+import statsmodels.formula.api as smf
+
+player_3pt_reg = player_overall[
+    ["PLAYER_ID", "PLAYER_NAME", "FG3M", "FG3A"]
+].merge(
+    player_clutch[["PLAYER_ID", "FG3M", "FG3A"]],
+    on="PLAYER_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+# Calculate non-clutch totals
+player_3pt_reg["FG3M_nonclutch"] = (
+    player_3pt_reg["FG3M_overall"]
+    - player_3pt_reg["FG3M_clutch"]
+)
+
+player_3pt_reg["FG3A_nonclutch"] = (
+    player_3pt_reg["FG3A_overall"]
+    - player_3pt_reg["FG3A_clutch"]
+)
+```
+
+
+```{python}
+player_3pt_reg = player_3pt_reg[
+    (player_3pt_reg["FG3A_clutch"] >= 10) &
+    (player_3pt_reg["FG3A_nonclutch"] > 0)
+].copy()
+
+player_3pt_reg["FG3_PCT_clutch"] = (
+    player_3pt_reg["FG3M_clutch"]
+    / player_3pt_reg["FG3A_clutch"]
+)
+
+player_3pt_reg["FG3_PCT_nonclutch"] = (
+    player_3pt_reg["FG3M_nonclutch"]
+    / player_3pt_reg["FG3A_nonclutch"]
+)
+
+player_3pt_reg["FG3_PCT_difference"] = (
+    player_3pt_reg["FG3_PCT_clutch"]
+    - player_3pt_reg["FG3_PCT_nonclutch"]
+)
+
+print("Number of players:", len(player_3pt_reg))
+
+print(player_3pt_reg[
+    ["FG3_PCT_clutch",
+     "FG3_PCT_nonclutch",
+     "FG3_PCT_difference"]
+].describe())
+```
+
+
+```{python}
+print("Zero clutch 3PT%:",
+      (player_3pt_reg["FG3_PCT_clutch"] == 0).sum())
+
+print("Perfect clutch 3PT%:",
+      (player_3pt_reg["FG3_PCT_clutch"] == 1).sum())
+
+print("Zero non-clutch 3PT%:",
+      (player_3pt_reg["FG3_PCT_nonclutch"] == 0).sum())
+```
+
+
+```{python}
+p_c = (
+    (player_3pt_reg["FG3M_clutch"] + 0.5)
+    / (player_3pt_reg["FG3A_clutch"] + 1)
+)
+
+p_nc = (
+    (player_3pt_reg["FG3M_nonclutch"] + 0.5)
+    / (player_3pt_reg["FG3A_nonclutch"] + 1)
+)
+
+player_3pt_reg["variance"] = (
+    p_c * (1 - p_c)
+    / player_3pt_reg["FG3A_clutch"]
+    +
+    p_nc * (1 - p_nc)
+    / player_3pt_reg["FG3A_nonclutch"]
+)
+
+player_3pt_reg["weight"] = (
+    1 / player_3pt_reg["variance"]
+)
+
+print(player_3pt_reg["weight"].describe())
+```
+
+
+```{python}
+player_3pt_reg = player_3pt_reg.merge(
+    bio[["PLAYER_ID", "DRAFT_YEAR", "AGE",
+         "USG_PCT", "TS_PCT"]],
+    on="PLAYER_ID",
+    how="left"
+)
+
+player_3pt_reg = player_3pt_reg.merge(
+    position_df[["PLAYER_ID", "POSITION"]],
+    on="PLAYER_ID",
+    how="left"
+)
+
+player_3pt_reg["DRAFT_YEAR"] = pd.to_numeric(
+    player_3pt_reg["DRAFT_YEAR"],
+    errors="coerce"
+)
+
+player_3pt_reg["YEARS_SINCE_DRAFT"] = (
+    2024 - player_3pt_reg["DRAFT_YEAR"]
+)
+
+player_3pt_reg["POSITION_GROUP"] = (
+    player_3pt_reg["POSITION"].str.split("-").str[0]
+)
+
+player_3pt_reg = player_3pt_reg.dropna(
+    subset=["YEARS_SINCE_DRAFT", "POSITION_GROUP"]
+)
+
+player_3pt_reg = player_3pt_reg[
+    player_3pt_reg["YEARS_SINCE_DRAFT"] >= 0
+].copy()
+
+print(player_3pt_reg["POSITION_GROUP"].value_counts())
+```
+
+
+```{python}
+model_3pt = smf.wls(
+    "FG3_PCT_difference ~ YEARS_SINCE_DRAFT + C(POSITION_GROUP)",
+    data=player_3pt_reg,
+    weights=player_3pt_reg["weight"]
+).fit(cov_type="HC3")
+
+print(model_3pt.summary())
+```
+
+
+```{python}
+position_test_3pt = model_3pt.f_test(
+    "C(POSITION_GROUP)[T.Forward] = 0, "
+    "C(POSITION_GROUP)[T.Guard] = 0"
+)
+
+print(position_test_3pt)
+```
+
+
+```{python}
+model_3pt_usage = smf.wls(
+    "FG3_PCT_difference ~ YEARS_SINCE_DRAFT + "
+    "C(POSITION_GROUP) + USG_PCT",
+    data=player_3pt_reg,
+    weights=player_3pt_reg["weight"]
+).fit(cov_type="HC3")
+
+print(model_3pt_usage.summary())
+```
+
+
+```{python}
+model_3pt_ts = smf.wls(
+    "FG3_PCT_difference ~ YEARS_SINCE_DRAFT + "
+    "C(POSITION_GROUP) + TS_PCT",
+    data=player_3pt_reg,
+    weights=player_3pt_reg["weight"]
+).fit(cov_type="HC3")
+
+print(model_3pt_ts.summary())
+```
+
+
+```{python}
+player_3pt_reg = player_3pt_reg.merge(
+    player_overall[["PLAYER_ID", "MIN"]].rename(
+        columns={"MIN": "TOTAL_MIN"}
+    ),
+    on="PLAYER_ID",
+    how="left"
+)
+
+player_3pt_reg["MIN_1000"] = (
+    player_3pt_reg["TOTAL_MIN"] / 1000
+)
+
+model_3pt_minutes = smf.wls(
+    "FG3_PCT_difference ~ YEARS_SINCE_DRAFT + "
+    "C(POSITION_GROUP) + MIN_1000",
+    data=player_3pt_reg,
+    weights=player_3pt_reg["weight"]
+).fit(cov_type="HC3")
+
+print(model_3pt_minutes.summary())
+```
+
+
+```{python}
+models_3pt = {
+    "Base Model": model_3pt,
+    "Usage Rate": model_3pt_usage,
+    "True Shooting %": model_3pt_ts,
+    "Total Minutes": model_3pt_minutes
+}
+
+comparison_3pt = pd.DataFrame([
+    {
+        "Model": name,
+        "N": int(model.nobs),
+        "R2": model.rsquared,
+        "Adjusted R2": model.rsquared_adj,
+        "AIC": model.aic,
+        "Model P-value": model.f_pvalue
+    }
+    for name, model in models_3pt.items()
+])
+
+print(comparison_3pt.round(4).to_string(index=False))
+```
+
+
+
+```{python}
+player_reb_reg = player_overall[
+    ["PLAYER_ID", "PLAYER_NAME", "REB", "MIN"]
+].merge(
+    player_clutch[["PLAYER_ID", "REB", "MIN"]],
+    on="PLAYER_ID",
+    suffixes=("_overall", "_clutch")
+)
+
+player_reb_reg["REB_nonclutch"] = (
+    player_reb_reg["REB_overall"]
+    - player_reb_reg["REB_clutch"]
+)
+
+player_reb_reg["MIN_nonclutch"] = (
+    player_reb_reg["MIN_overall"]
+    - player_reb_reg["MIN_clutch"]
+)
+```
+
+
+```{python}
+player_reb_reg = player_reb_reg[
+    (player_reb_reg["MIN_clutch"] >= 10) &
+    (player_reb_reg["MIN_nonclutch"] > 0)
+].copy()
+```
+
+
+```{python}
+player_reb_reg["REB_PM_clutch"] = (
+    player_reb_reg["REB_clutch"]
+    / player_reb_reg["MIN_clutch"]
+)
+
+player_reb_reg["REB_PM_nonclutch"] = (
+    player_reb_reg["REB_nonclutch"]
+    / player_reb_reg["MIN_nonclutch"]
+)
+
+player_reb_reg["REB_PM_difference"] = (
+    player_reb_reg["REB_PM_clutch"]
+    - player_reb_reg["REB_PM_nonclutch"]
+)
+
+print("Number of players:", len(player_reb_reg))
+
+print(player_reb_reg[
+    ["REB_PM_clutch",
+     "REB_PM_nonclutch",
+     "REB_PM_difference"]
+].describe())
+```
+
+
+```{python}
+print("Zero clutch rebounds:",
+      (player_reb_reg["REB_clutch"] == 0).sum())
+
+print("Zero non-clutch rebounds:",
+      (player_reb_reg["REB_nonclutch"] == 0).sum())
+
+print("Percentage with zero clutch rebounds:",
+      (player_reb_reg["REB_clutch"] == 0).mean() * 100)
+```
+
+
+```{python}
+fig, ax = plt.subplots(1, 2, figsize=(12, 5))
+
+bins = np.linspace(
+    0,
+    max(player_reb_reg["REB_PM_clutch"].max(),
+        player_reb_reg["REB_PM_nonclutch"].max()),
+    25
+)
+
+ax[0].hist(
+    player_reb_reg["REB_PM_clutch"],
+    bins=bins, edgecolor="black"
+)
+ax[0].set_title("Clutch Rebounds per Minute")
+ax[0].set_xlabel("Rebounds per Minute")
+ax[0].set_ylabel("Number of Players")
+
+ax[1].hist(
+    player_reb_reg["REB_PM_nonclutch"],
+    bins=bins, edgecolor="black"
+)
+ax[1].set_title("Non-Clutch Rebounds per Minute")
+ax[1].set_xlabel("Rebounds per Minute")
+ax[1].set_ylabel("Number of Players")
 
 plt.tight_layout()
 plt.show()
 ```
 
-Collect overall and clutch field goal totals for five seasons so I can study whether clutch performance carries over from one year to the next.
+
+
 ```{python}
-from nba_api.stats.endpoints import (
-    leaguedashplayerclutch,
-    leaguedashplayerstats
+plt.figure(figsize=(8, 5))
+
+plt.hist(
+    player_reb_reg["REB_PM_difference"],
+    bins=25,
+    edgecolor="black"
 )
-import pandas as pd
-import numpy as np
-from scipy import stats
-import matplotlib.pyplot as plt
+
+plt.axvline(0, color="red", linestyle="--")
+
+plt.xlabel("Clutch - Non-Clutch Rebounds per Minute")
+plt.ylabel("Number of Players")
+plt.title("Distribution of Rebounding Rate Differences")
+
+plt.show()
+```
+
+
+```{python}
+=
+reb_ttest = stats.ttest_rel(
+    player_reb_reg["REB_PM_clutch"],
+    player_reb_reg["REB_PM_nonclutch"]
+)
+
+print(reb_ttest)
+```
+
+
+```{python}
+reb_reg = player_reb_reg.merge(
+    bio[["PLAYER_ID", "DRAFT_YEAR", "AGE",
+         "USG_PCT", "TS_PCT"]],
+    on="PLAYER_ID",
+    how="left"
+)
+
+reb_reg = reb_reg.merge(
+    position_df[["PLAYER_ID", "POSITION"]],
+    on="PLAYER_ID",
+    how="left"
+)
+
+reb_reg["DRAFT_YEAR"] = pd.to_numeric(
+    reb_reg["DRAFT_YEAR"],
+    errors="coerce"
+)
+
+reb_reg["YEARS_SINCE_DRAFT"] = (
+    2024 - reb_reg["DRAFT_YEAR"]
+)
+
+reb_reg["POSITION_GROUP"] = (
+    reb_reg["POSITION"].str.split("-").str[0]
+)
+
+reb_reg["MIN_1000"] = reb_reg["MIN_overall"] / 1000
+
+print("Missing position:", reb_reg["POSITION_GROUP"].isna().sum())
+
+print("Missing draft year:", reb_reg["DRAFT_YEAR"].isna().sum())
+```
+
+
+```{python}
+from nba_api.stats.endpoints import commonplayerinfo
 import time
 
-seasons = [
-    "2020-21",
-    "2021-22",
-    "2022-23",
-    "2023-24",
-    "2024-25"
-]
+missing_ids = reb_reg.loc[
+    reb_reg["POSITION_GROUP"].isna(),
+    "PLAYER_ID"
+].unique()
 
-all_seasons = []
+new_positions = []
 
-for season in seasons:
-    print(f"Collecting {season}...", flush=True)
+for player_id in missing_ids:
+    try:
+        info = commonplayerinfo.CommonPlayerInfo(
+            player_id=int(player_id),
+            timeout=30
+        ).get_data_frames()[0]
 
-    clutch = leaguedashplayerclutch.LeagueDashPlayerClutch(
-        season=season,
-        season_type_all_star="Regular Season",
-        clutch_time="Last 5 Minutes",
-        point_diff=5,
-        ahead_behind="Ahead or Behind",
-        measure_type_detailed_defense="Base",
-        per_mode_detailed="Totals",
-        timeout=60
-    ).get_data_frames()[0]
-
-    time.sleep(2)
-
-    overall = leaguedashplayerstats.LeagueDashPlayerStats(
-        season=season,
-        season_type_all_star="Regular Season",
-        measure_type_detailed_defense="Base",
-        per_mode_detailed="Totals",
-        timeout=60
-    ).get_data_frames()[0]
-
-    season_df = overall[
-        ["PLAYER_ID", "PLAYER_NAME", "FGM", "FGA"]
-    ].merge(
-        clutch[["PLAYER_ID", "FGM", "FGA"]],
-        on="PLAYER_ID",
-        how="inner",
-        suffixes=("_overall", "_clutch")
-    )
-
-    season_df["SEASON"] = season
-
-    all_seasons.append(season_df)
-
-    print(f"Finished {season}", flush=True)
-    time.sleep(2)
-
-multi_year_df = pd.concat(all_seasons, ignore_index=True)
-
-print("Total player-season observations:", len(multi_year_df))
-```
-
-
-Calculate clutch and non-clutch FG% differences for each player in each season, while removing invalid observations.
-```{python}
-multi_year_df["FGM_nonclutch"] = (
-    multi_year_df["FGM_overall"] -
-    multi_year_df["FGM_clutch"]
-)
-
-multi_year_df["FGA_nonclutch"] = (
-    multi_year_df["FGA_overall"] -
-    multi_year_df["FGA_clutch"]
-)
-
-# Remove invalid observations
-multi_year_df = multi_year_df[
-    (multi_year_df["FGA_clutch"] > 0) &
-    (multi_year_df["FGA_nonclutch"] > 0) &
-    (multi_year_df["FGM_nonclutch"] >= 0) &
-    (multi_year_df["FGM_clutch"] <= multi_year_df["FGA_clutch"]) &
-    (multi_year_df["FGM_nonclutch"] <= multi_year_df["FGA_nonclutch"])
-].copy()
-
-multi_year_df["FG_PCT_clutch"] = (
-    multi_year_df["FGM_clutch"] /
-    multi_year_df["FGA_clutch"]
-)
-
-multi_year_df["FG_PCT_nonclutch"] = (
-    multi_year_df["FGM_nonclutch"] /
-    multi_year_df["FGA_nonclutch"]
-)
-
-multi_year_df["FG_PCT_difference"] = (
-    multi_year_df["FG_PCT_clutch"] -
-    multi_year_df["FG_PCT_nonclutch"]
-)
-
-print(multi_year_df.groupby("SEASON").size())
-```
-
-Compare the same players in consecutive seasons using Pearson correlations to test whether their clutch FG% differences are repeatable.
-```{python}
-cutoff = 10
-
-filtered = multi_year_df[
-    multi_year_df["FGA_clutch"] >= cutoff
-].copy()
-
-wide_df = filtered.pivot(
-    index="PLAYER_ID",
-    columns="SEASON",
-    values="FG_PCT_difference"
-)
-
-results = []
-
-for i in range(len(seasons) - 1):
-    season1 = seasons[i]
-    season2 = seasons[i + 1]
-
-    paired = wide_df[[season1, season2]].dropna()
-
-    if len(paired) >= 3:
-        r, p_value = stats.pearsonr(
-            paired[season1],
-            paired[season2]
-        )
-
-        results.append({
-            "Season 1": season1,
-            "Season 2": season2,
-            "Players": len(paired),
-            "Pearson r": r,
-            "p-value": p_value
+        new_positions.append({
+            "PLAYER_ID": player_id,
+            "POSITION": info["POSITION"].iloc[0]
         })
 
-results_df = pd.DataFrame(results)
+    except Exception as e:
+        print(player_id, e)
 
-print(results_df.to_string(index=False))
+    time.sleep(0.6)
+
+position_df = pd.concat(
+    [position_df, pd.DataFrame(new_positions)],
+    ignore_index=True
+).drop_duplicates(subset="PLAYER_ID")
 ```
 
 
-Repeat the year-to-year correlations with different minimum clutch attempt cutoffs to see how sensitive the results are.
 ```{python}
-cutoffs = [5, 10, 15, 20, 25]
-
-cutoff_results = []
-
-for cutoff in cutoffs:
-
-    filtered = multi_year_df[
-        multi_year_df["FGA_clutch"] >= cutoff
-    ].copy()
-
-    wide = filtered.pivot(
-        index="PLAYER_ID",
-        columns="SEASON",
-        values="FG_PCT_difference"
-    )
-
-    for i in range(len(seasons) - 1):
-        season1 = seasons[i]
-        season2 = seasons[i + 1]
-
-        paired = wide[[season1, season2]].dropna()
-
-        if len(paired) >= 3:
-            r, p_value = stats.pearsonr(
-                paired[season1],
-                paired[season2]
-            )
-
-            cutoff_results.append({
-                "Cutoff": cutoff,
-                "Season 1": season1,
-                "Season 2": season2,
-                "Players": len(paired),
-                "Pearson r": r,
-                "p-value": p_value
-            })
-
-cutoff_df = pd.DataFrame(cutoff_results)
-
-print(cutoff_df.to_string(index=False))
-```
-
-
-Make scatterplots to visualize the relationship between clutch FG% differences in consecutive seasons.
-```{python}
-for i in range(len(seasons) - 1):
-    season1 = seasons[i]
-    season2 = seasons[i + 1]
-
-    paired = wide_df[[season1, season2]].dropna()
-
-    if len(paired) < 3:
-        continue
-
-    r, p_value = stats.pearsonr(
-        paired[season1],
-        paired[season2]
-    )
-
-    plt.figure(figsize=(7, 5))
-
-    plt.scatter(
-        paired[season1],
-        paired[season2],
-        alpha=0.6
-    )
-
-    # Fitted regression line
-    slope, intercept = np.polyfit(
-        paired[season1],
-        paired[season2],
-        1
-    )
-
-    x = np.linspace(
-        paired[season1].min(),
-        paired[season1].max(),
-        100
-    )
-
-    plt.plot(x, slope * x + intercept)
-
-    plt.axhline(0, color="gray", linestyle="--")
-    plt.axvline(0, color="gray", linestyle="--")
-
-    plt.xlabel(f"{season1} Clutch FG% Difference")
-    plt.ylabel(f"{season2} Clutch FG% Difference")
-
-    plt.title(
-        f"{season1} vs. {season2}\n"
-        f"r = {r:.3f}, p = {p_value:.4f}, n = {len(paired)}"
-    )
-
-    plt.tight_layout()
-    plt.show()
-```
-
-
-Combine consecutive-season observations for a descriptive overall correlation. Players can appear more than once, so the usual p-value is not a reliable independent-observation test.
-
-```{python}
-all_pairs = []
-
-for i in range(len(seasons) - 1):
-    season1 = seasons[i]
-    season2 = seasons[i + 1]
-
-    paired = wide_df[[season1, season2]].dropna().copy()
-
-    paired.columns = ["Previous", "Next"]
-    paired["Season_Pair"] = f"{season1} to {season2}"
-    paired["PLAYER_ID"] = paired.index
-
-    all_pairs.append(paired.reset_index(drop=True))
-
-pooled_df = pd.concat(all_pairs, ignore_index=True)
-
-r, p_value = stats.pearsonr(
-    pooled_df["Previous"],
-    pooled_df["Next"]
+reb_reg["POSITION"] = reb_reg["PLAYER_ID"].map(
+    position_df.set_index("PLAYER_ID")["POSITION"]
 )
 
-print("Total season pairs:", len(pooled_df))
-print("Pooled correlation:", r)
-print("Naive p-value:", p_value)
-```
-
-Calculate 95% confidence intervals to show the uncertainty around each year-to-year FG% correlation.
-```{python}
-import numpy as np
-from scipy import stats
-
-results_df["CI_lower"] = np.nan
-results_df["CI_upper"] = np.nan
-
-for i, row in results_df.iterrows():
-    filtered = multi_year_df[
-        multi_year_df["FGA_clutch"] >= 10
-    ]
-
-    wide = filtered.pivot(
-        index="PLAYER_ID",
-        columns="SEASON",
-        values="FG_PCT_difference"
-    )
-
-    paired = wide[
-        [row["Season 1"], row["Season 2"]]
-    ].dropna()
-
-    result = stats.pearsonr(
-        paired[row["Season 1"]],
-        paired[row["Season 2"]]
-    )
-
-    ci = result.confidence_interval(
-        confidence_level=0.95
-    )
-
-    results_df.loc[i, "CI_lower"] = ci.low
-    results_df.loc[i, "CI_upper"] = ci.high
-
-print(results_df.to_string(index=False))
-```
-
-
-Collect free throw makes and attempts for the same five seasons to see whether clutch FT% is more consistent than FG%.
-```{python}
-from nba_api.stats.endpoints import (
-    leaguedashplayerclutch,
-    leaguedashplayerstats
-)
-import pandas as pd
-import numpy as np
-from scipy import stats
-import matplotlib.pyplot as plt
-import time
-
-seasons = [
-    "2020-21",
-    "2021-22",
-    "2022-23",
-    "2023-24",
-    "2024-25"
-]
-
-all_ft_seasons = []
-
-for season in seasons:
-    print(f"Collecting {season}...", flush=True)
-
-    clutch = leaguedashplayerclutch.LeagueDashPlayerClutch(
-        season=season,
-        season_type_all_star="Regular Season",
-        clutch_time="Last 5 Minutes",
-        point_diff=5,
-        ahead_behind="Ahead or Behind",
-        measure_type_detailed_defense="Base",
-        per_mode_detailed="Totals",
-        timeout=60
-    ).get_data_frames()[0]
-
-    time.sleep(2)
-
-    overall = leaguedashplayerstats.LeagueDashPlayerStats(
-        season=season,
-        season_type_all_star="Regular Season",
-        measure_type_detailed_defense="Base",
-        per_mode_detailed="Totals",
-        timeout=60
-    ).get_data_frames()[0]
-
-    season_df = overall[
-        ["PLAYER_ID", "PLAYER_NAME", "FTM", "FTA"]
-    ].merge(
-        clutch[["PLAYER_ID", "FTM", "FTA"]],
-        on="PLAYER_ID",
-        how="inner",
-        suffixes=("_overall", "_clutch")
-    )
-
-    season_df["SEASON"] = season
-    all_ft_seasons.append(season_df)
-
-    print(f"Finished {season}", flush=True)
-    time.sleep(2)
-
-ft_df = pd.concat(all_ft_seasons, ignore_index=True)
-
-print("Total player-season observations:", len(ft_df))
-```
-
-
-Calculate each player’s clutch and non-clutch FT% and the difference between them.
-```{python}
-ft_df["FTM_nonclutch"] = (
-    ft_df["FTM_overall"] - ft_df["FTM_clutch"]
+reb_reg["POSITION_GROUP"] = (
+    reb_reg["POSITION"].str.split("-").str[0]
 )
 
-ft_df["FTA_nonclutch"] = (
-    ft_df["FTA_overall"] - ft_df["FTA_clutch"]
+reb_reg = reb_reg.dropna(
+    subset=["YEARS_SINCE_DRAFT", "POSITION_GROUP"]
 )
 
-# Remove observations with no free throw attempts
-ft_df = ft_df[
-    (ft_df["FTA_clutch"] > 0) &
-    (ft_df["FTA_nonclutch"] > 0) &
-    (ft_df["FTM_nonclutch"] >= 0) &
-    (ft_df["FTM_clutch"] <= ft_df["FTA_clutch"]) &
-    (ft_df["FTM_nonclutch"] <= ft_df["FTA_nonclutch"])
+reb_reg = reb_reg[
+    reb_reg["YEARS_SINCE_DRAFT"] >= 0
 ].copy()
 
-ft_df["FT_PCT_clutch"] = (
-    ft_df["FTM_clutch"] / ft_df["FTA_clutch"]
-)
+print("Number of players:", len(reb_reg))
 
-ft_df["FT_PCT_nonclutch"] = (
-    ft_df["FTM_nonclutch"] / ft_df["FTA_nonclutch"]
-)
-
-ft_df["FT_PCT_difference"] = (
-    ft_df["FT_PCT_clutch"] -
-    ft_df["FT_PCT_nonclutch"]
-)
-
-print(ft_df.groupby("SEASON").size())
-print(ft_df["FTA_clutch"].describe())
+print(reb_reg["POSITION_GROUP"].value_counts())
 ```
 
-
-Test whether clutch FT% differences are correlated across consecutive seasons, using at least five clutch free throw attempts per season.
-```{python}
-cutoff = 5
-
-filtered_ft = ft_df[
-    ft_df["FTA_clutch"] >= cutoff
-].copy()
-
-wide_ft = filtered_ft.pivot(
-    index="PLAYER_ID",
-    columns="SEASON",
-    values="FT_PCT_difference"
-)
-
-ft_results = []
-
-for i in range(len(seasons) - 1):
-    season1 = seasons[i]
-    season2 = seasons[i + 1]
-
-    paired = wide_ft[[season1, season2]].dropna()
-
-    if len(paired) >= 4:
-        result = stats.pearsonr(
-            paired[season1],
-            paired[season2]
-        )
-
-        ci = result.confidence_interval(0.95)
-
-        ft_results.append({
-            "Season 1": season1,
-            "Season 2": season2,
-            "Players": len(paired),
-            "Pearson r": result.statistic,
-            "p-value": result.pvalue,
-            "CI_lower": ci.low,
-            "CI_upper": ci.high
-        })
-
-ft_results_df = pd.DataFrame(ft_results)
-
-print(ft_results_df.to_string(index=False))
-```
-
-Check how the FT% correlations change when I require different numbers of clutch free throw attempts.
-```{python}
-cutoffs = [3, 5, 10, 15, 20]
-
-ft_cutoff_results = []
-
-for cutoff in cutoffs:
-    filtered = ft_df[
-        ft_df["FTA_clutch"] >= cutoff
-    ]
-
-    wide = filtered.pivot(
-        index="PLAYER_ID",
-        columns="SEASON",
-        values="FT_PCT_difference"
-    )
-
-    for i in range(len(seasons) - 1):
-        season1 = seasons[i]
-        season2 = seasons[i + 1]
-
-        paired = wide[[season1, season2]].dropna()
-
-        if len(paired) >= 4:
-            r, p_value = stats.pearsonr(
-                paired[season1],
-                paired[season2]
-            )
-
-            ft_cutoff_results.append({
-                "Cutoff": cutoff,
-                "Season 1": season1,
-                "Season 2": season2,
-                "Players": len(paired),
-                "Pearson r": r,
-                "p-value": p_value
-            })
-
-ft_cutoff_df = pd.DataFrame(ft_cutoff_results)
-
-print(ft_cutoff_df.to_string(index=False))
-```
-
-
-Collect three-point makes and attempts to test whether clutch three-point shooting is consistent across seasons.
-```{python}
-from nba_api.stats.endpoints import (
-    leaguedashplayerclutch,
-    leaguedashplayerstats
-)
-import pandas as pd
-import numpy as np
-from scipy import stats
-import matplotlib.pyplot as plt
-import time
-
-seasons = [
-    "2020-21",
-    "2021-22",
-    "2022-23",
-    "2023-24",
-    "2024-25"
-]
-
-all_3pt_seasons = []
-
-for season in seasons:
-    print(f"Collecting {season}...", flush=True)
-
-    clutch = leaguedashplayerclutch.LeagueDashPlayerClutch(
-        season=season,
-        season_type_all_star="Regular Season",
-        clutch_time="Last 5 Minutes",
-        point_diff=5,
-        ahead_behind="Ahead or Behind",
-        measure_type_detailed_defense="Base",
-        per_mode_detailed="Totals",
-        timeout=60
-    ).get_data_frames()[0]
-
-    time.sleep(2)
-
-    overall = leaguedashplayerstats.LeagueDashPlayerStats(
-        season=season,
-        season_type_all_star="Regular Season",
-        measure_type_detailed_defense="Base",
-        per_mode_detailed="Totals",
-        timeout=60
-    ).get_data_frames()[0]
-
-    season_df = overall[
-        ["PLAYER_ID", "PLAYER_NAME", "FG3M", "FG3A"]
-    ].merge(
-        clutch[["PLAYER_ID", "FG3M", "FG3A"]],
-        on="PLAYER_ID",
-        how="inner",
-        suffixes=("_overall", "_clutch")
-    )
-
-    season_df["SEASON"] = season
-    all_3pt_seasons.append(season_df)
-
-    print(f"Finished {season}", flush=True)
-    time.sleep(2)
-
-threept_df = pd.concat(all_3pt_seasons, ignore_index=True)
-
-print("Total player-season observations:", len(threept_df))
-```
-
-Calculate clutch and non-clutch 3P% differences for each player.
-```{python}
-threept_df["FG3M_nonclutch"] = (
-    threept_df["FG3M_overall"] -
-    threept_df["FG3M_clutch"]
-)
-
-threept_df["FG3A_nonclutch"] = (
-    threept_df["FG3A_overall"] -
-    threept_df["FG3A_clutch"]
-)
-
-# Remove invalid observations
-threept_df = threept_df[
-    (threept_df["FG3A_clutch"] > 0) &
-    (threept_df["FG3A_nonclutch"] > 0) &
-    (threept_df["FG3M_clutch"] >= 0) &
-    (threept_df["FG3M_nonclutch"] >= 0) &
-    (threept_df["FG3M_clutch"] <= threept_df["FG3A_clutch"]) &
-    (threept_df["FG3M_nonclutch"] <= threept_df["FG3A_nonclutch"])
-].copy()
-
-threept_df["FG3_PCT_clutch"] = (
-    threept_df["FG3M_clutch"] /
-    threept_df["FG3A_clutch"]
-)
-
-threept_df["FG3_PCT_nonclutch"] = (
-    threept_df["FG3M_nonclutch"] /
-    threept_df["FG3A_nonclutch"]
-)
-
-threept_df["FG3_PCT_difference"] = (
-    threept_df["FG3_PCT_clutch"] -
-    threept_df["FG3_PCT_nonclutch"]
-)
-
-print(threept_df.groupby("SEASON").size())
-print(threept_df["FG3A_clutch"].describe())
-```
-
-
-Calculate year-to-year correlations in clutch 3P% differences, again starting with a five-attempt minimum.
-```{python}
-cutoff = 5
-
-filtered_3pt = threept_df[
-    threept_df["FG3A_clutch"] >= cutoff
-].copy()
-
-wide_3pt = filtered_3pt.pivot(
-    index="PLAYER_ID",
-    columns="SEASON",
-    values="FG3_PCT_difference"
-)
-
-threept_results = []
-
-for i in range(len(seasons) - 1):
-    season1 = seasons[i]
-    season2 = seasons[i + 1]
-
-    paired = wide_3pt[[season1, season2]].dropna()
-
-    if len(paired) >= 4:
-        result = stats.pearsonr(
-            paired[season1],
-            paired[season2]
-        )
-
-        ci = result.confidence_interval(0.95)
-
-        threept_results.append({
-            "Season 1": season1,
-            "Season 2": season2,
-            "Players": len(paired),
-            "Pearson r": result.statistic,
-            "p-value": result.pvalue,
-            "CI_lower": ci.low,
-            "CI_upper": ci.high
-        })
-
-threept_results_df = pd.DataFrame(threept_results)
-
-print(threept_results_df.to_string(index=False))
-```
-
-
-
-### Monte Carlo Simulation:
-
-
-Prepare the free throw data for a Monte Carlo simulation, keeping players with at least five clutch attempts.
-```{python}
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-from scipy import stats
-
-cutoff = 5
-
-sim_df = ft_df[
-    ft_df["FTA_clutch"] >= cutoff
-].copy()
-
-sim_df = sim_df[
-    (sim_df["FTA_nonclutch"] > 0) &
-    sim_df["FT_PCT_nonclutch"].notna()
-].copy()
-
-print("Player-season observations:", len(sim_df))
-print("Unique players:", sim_df["PLAYER_ID"].nunique())
-```
-
-
-Simulate clutch free throws 1,000 times using each player’s non-clutch FT% as their shooting probability. This shows what year-to-year correlations could look like without an additional clutch effect.
 
 ```{python}
-np.random.seed(42)
+model_reb_ols = smf.ols(
+    "REB_PM_difference ~ YEARS_SINCE_DRAFT + "
+    "C(POSITION_GROUP)",
+    data=reb_reg
+).fit(cov_type="HC3")
 
-n_simulations = 1000
+print(model_reb_ols.summary())
+```
 
-seasons = [
-    "2020-21",
-    "2021-22",
-    "2022-23",
-    "2023-24",
-    "2024-25"
-]
 
-season_pairs = list(zip(seasons[:-1], seasons[1:]))
-
-simulation_results = []
-
-# Actual correlations
-actual_wide = sim_df.pivot(
-    index="PLAYER_ID",
-    columns="SEASON",
-    values="FT_PCT_difference"
+```{python}
+reb_reg["pooled_rate"] = (
+    reb_reg["REB_overall"]
+    / reb_reg["MIN_overall"]
 )
 
-actual_correlations = {}
-
-for season1, season2 in season_pairs:
-    paired = actual_wide[[season1, season2]].dropna()
-
-    actual_correlations[(season1, season2)] = (
-        stats.pearsonr(
-            paired[season1],
-            paired[season2]
-        ).statistic
+reb_reg["variance"] = (
+    reb_reg["pooled_rate"] *
+    (
+        1 / reb_reg["MIN_clutch"]
+        + 1 / reb_reg["MIN_nonclutch"]
     )
+)
 
-# Monte Carlo simulation
-for simulation in range(n_simulations):
+reb_reg["weight"] = 1 / reb_reg["variance"]
 
-    simulated = sim_df.copy()
-
-    simulated["FTM_clutch_sim"] = np.random.binomial(
-        n=simulated["FTA_clutch"].astype(int).to_numpy(),
-        p=simulated["FT_PCT_nonclutch"].to_numpy()
-    )
-
-    simulated["FT_PCT_clutch_sim"] = (
-        simulated["FTM_clutch_sim"] /
-        simulated["FTA_clutch"]
-    )
-
-    simulated["FT_PCT_difference_sim"] = (
-        simulated["FT_PCT_clutch_sim"] -
-        simulated["FT_PCT_nonclutch"]
-    )
-
-    wide_sim = simulated.pivot(
-        index="PLAYER_ID",
-        columns="SEASON",
-        values="FT_PCT_difference_sim"
-    )
-
-    for season1, season2 in season_pairs:
-        paired = wide_sim[[season1, season2]].dropna()
-
-        if (
-            len(paired) >= 4
-            and paired[season1].std() > 0
-            and paired[season2].std() > 0
-        ):
-            r = stats.pearsonr(
-                paired[season1],
-                paired[season2]
-            ).statistic
-
-            simulation_results.append({
-                "Simulation": simulation,
-                "Season 1": season1,
-                "Season 2": season2,
-                "Pearson r": r
-            })
-
-simulation_df = pd.DataFrame(simulation_results)
-
-print("Simulations completed:", n_simulations)
+print(reb_reg["weight"].describe())
 ```
 
 
-Compare the actual FT% correlations with the simulated correlations to see whether the observed results are unusual under this simplified chance model.
 ```{python}
-comparison_results = []
+model_reb_wls = smf.wls(
+    "REB_PM_difference ~ YEARS_SINCE_DRAFT + "
+    "C(POSITION_GROUP)",
+    data=reb_reg,
+    weights=reb_reg["weight"]
+).fit(cov_type="HC3")
 
-for season1, season2 in season_pairs:
-
-    simulated_r = simulation_df[
-        (simulation_df["Season 1"] == season1) &
-        (simulation_df["Season 2"] == season2)
-    ]["Pearson r"]
-
-    actual_r = actual_correlations[(season1, season2)]
-
-    # Two-sided Monte Carlo p-value
-    extreme = np.sum(
-        np.abs(simulated_r) >= abs(actual_r)
-    )
-
-    p_value = (extreme + 1) / (len(simulated_r) + 1)
-
-    comparison_results.append({
-        "Season 1": season1,
-        "Season 2": season2,
-        "Actual r": actual_r,
-        "Mean simulated r": simulated_r.mean(),
-        "Simulated 2.5%": simulated_r.quantile(0.025),
-        "Simulated 97.5%": simulated_r.quantile(0.975),
-        "Monte Carlo p-value": p_value
-    })
-
-comparison_df = pd.DataFrame(comparison_results)
-
-print(comparison_df.to_string(index=False))
+print(model_reb_wls.summary())
 ```
 
-The observed year-to-year FT% correlations are consistent with random shooting variation under the simplified no-clutch-effect model.
+
+
+```{python}
+print("OLS Position Test:")
+
+print(model_reb_ols.f_test(
+    "C(POSITION_GROUP)[T.Forward] = 0, "
+    "C(POSITION_GROUP)[T.Guard] = 0"
+))
+
+print("WLS Position Test:")
+
+print(model_reb_wls.f_test(
+    "C(POSITION_GROUP)[T.Forward] = 0, "
+    "C(POSITION_GROUP)[T.Guard] = 0"
+))
+```
